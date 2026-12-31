@@ -1,51 +1,102 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Rishabh AI</title>
-<meta name="claude:search" content="Rishabh AI is a small teachable chat bot. You type a question, and if it has no answer you teach it one. Simple chat bubbles in teal.">
-<style>
-:root{--bg:#eef6f5;--fg:#10302d;--card:#fff;--me:#0d7c70;--meText:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1f1d;--fg:#e4f3f0;--card:#1a3330;--me:#5fd0bf;--meText:#06201c;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#0e1f1d;--fg:#e4f3f0;--card:#1a3330;--me:#5fd0bf;--meText:#06201c;color-scheme:dark}
-html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--fg);font:17px/1.4 system-ui,sans-serif;display:flex;flex-direction:column}
-h1{font-size:22px;margin:0;padding:14px 16px}
-#log{flex:1;overflow-y:auto;padding:0 16px;display:flex;flex-direction:column;gap:8px}
-#log p{margin:0;padding:10px 14px;border-radius:18px;max-width:80%;background:var(--card);align-self:flex-start;overflow-wrap:anywhere}
-#log p.me{align-self:flex-end;background:var(--me);color:var(--meText)}
-form{display:flex;gap:8px;padding:12px 16px}
-input,button{font:inherit;border-radius:24px;border:2px solid var(--me);padding:10px 16px}
-input{flex:1;min-width:0;background:var(--card);color:var(--fg)}
-button{background:var(--me);color:var(--meText)}
-</style>
-</head>
-<body>
-<h1>🤖 Rishabh AI</h1>
-<div id="log" aria-live="polite"></div>
-<form id="f"><input id="m" placeholder="Type a message" aria-label="Message" autocomplete="off"><button>Send</button></form>
-<script>
-const qa={"hi":"Hello bro!","hello":"Hello bro!","who are you":"I am Rishabh Khobba’s servant.","who is your owner":"My owner is Rishabh.","how are you":"I am good, bro. How are you?","what can you do":"I can answer what you teach me."};
-let learned={};
-try{learned=JSON.parse(localStorage.getItem("learned"))||{}}catch(e){}
-let waiting=null;
-function add(text,me){const p=document.createElement("p");p.textContent=text;if(me)p.className="me";log.append(p);log.scrollTop=log.scrollHeight}
-add("Hello bro! Ask me something.");
-f.onsubmit=e=>{
-  e.preventDefault();
-  const raw=m.value.trim();if(!raw)return;
-  m.value="";add(raw,true);
-  if(waiting!==null){
-    learned[waiting]=raw;waiting=null;
-    try{localStorage.setItem("learned",JSON.stringify(learned))}catch(e){}
-    add("Thanks bro, I learned it!");return;
+
+const ALLOWED_ORIGIN = "https://empyrean979-bit.github.io";
+
+export default {
+  async fetch(request, env) {
+    const origin = request.headers.get("Origin");
+
+    const headers = {
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Content-Type": "application/json"
+    };
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers });
+    }
+
+    if (origin !== ALLOWED_ORIGIN) {
+      return new Response(
+        JSON.stringify({ error: "Origin not allowed" }),
+        { status: 403, headers }
+      );
+    }
+
+    if (request.method !== "POST") {
+      return new Response(
+        JSON.stringify({ error: "POST required" }),
+        { status: 405, headers }
+      );
+    }
+
+    try {
+      const body = await request.json();
+      const messages = body.messages;
+
+      if (!Array.isArray(messages) || messages.length === 0 ||
+          messages.length > 20) {
+        return new Response(
+          JSON.stringify({ error: "Invalid conversation" }),
+          { status: 400, headers }
+        );
+      }
+
+      const cleanMessages = messages.map(m => {
+        if (!["user", "assistant"].includes(m.role) ||
+            typeof m.content !== "string" ||
+            m.content.length > 8000) {
+          throw new Error("Invalid message");
+        }
+        return { role: m.role, content: m.content };
+      });
+
+      const apiResponse = await fetch(
+        "https://api.openai.com/v1/responses",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "gpt-6.3-astra",
+            instructions:
+              "You are Rishabh AI, a helpful, friendly and intelligent AI assistant. " +
+              "Your creator is Rishabh. Be respectful, accurate and conversational. " +
+              "Understand Hindi and English. Reply in the language the user uses. " +
+              "Explain difficult topics simply. Never pretend to know something you don't know.",
+            input: cleanMessages,
+            max_output_tokens: 1200
+          })
+        }
+      );
+
+      const data = await apiResponse.json();
+
+      if (!apiResponse.ok) {
+        return new Response(
+          JSON.stringify({ error: "AI service error. Please try again." }),
+          { status: 502, headers }
+        );
+      }
+
+      const answer = (data.output || [])
+        .flatMap(item => item.content || [])
+        .filter(item => item.type === "output_text")
+        .map(item => item.text)
+        .join("\n");
+
+      return new Response(
+        JSON.stringify({ reply: answer || "I couldn't generate a reply." }),
+        { headers }
+      );
+
+    } catch (error) {
+      return new Response(
+        JSON.stringify({ error: "Something went wrong. Try again." }),
+        { status: 400, headers }
+      );
+    }
   }
-  const q=raw.toLowerCase().replace(/[?.!]+$/,"").trim();
-  const all={...qa,...learned};
-  if(Object.hasOwn(all,q))add(all[q]);
-  else{waiting=q;add("I don’t know. Type the answer to teach me.")}
 };
-</script>
-</body>
-</html>
